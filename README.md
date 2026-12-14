@@ -2,7 +2,9 @@
 
 A 24/7 generative audiovisual livestream that is "played" by the bots scanning a server.
 
-![Honeypot Orchestra](docs/screenshot.png)
+**▶ Watch and listen live on YouTube: https://www.youtube.com/watch?v=YES4ygvy7Fo**
+
+[![Honeypot Orchestra](docs/screenshot.png)](https://www.youtube.com/watch?v=YES4ygvy7Fo)
 
 The open internet is never quiet. Within minutes of a new IP going live, automated scanners
 start knocking on every port. Honeypot Orchestra is a passive TCP sensor that turns each of
