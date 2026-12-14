@@ -88,6 +88,7 @@ def main() -> int:
         output = ["-f", "flv", RTMP_BASE + key]
 
     events: "queue.Queue[Event]" = queue.Queue(maxsize=2000)
+    hp = None
     if not args.test or args.listen:
         hp = Honeypot(events, host="127.0.0.1" if args.test else args.host)
         hp.start()
@@ -197,7 +198,8 @@ def main() -> int:
         if now - last_stat >= 60:
             last_stat = now
             top = " ".join(f"{p}:{c}" for p, c in port_counts.most_common(8)) or "-"
-            log(f"uptime {int(now - t0)}s, frames {frame}, signals {video.count}, lag {max(0.0, lag):.2f}s, last min ports {top}")
+            log(f"uptime {int(now - t0)}s, frames {frame}, signals {video.count}, lag {max(0.0, lag):.2f}s, "
+                f"rejected {hp.rejected if hp else 0}, last min ports {top}")
             port_counts.clear()
 
     for q in (aq, vq):

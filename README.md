@@ -22,6 +22,10 @@ bots ──TCP──▶ honeypot.py ──events──▶ audio_engine.py ──
   catch-all sends every other TCP port to one more listener, and that listener recovers the
   original port with `SO_ORIGINAL_DST`. For each connection the sensor sends an optional harmless
   banner, reads at most 4 KB within 3 s and hangs up. Nothing it receives is executed or stored.
+  To guard against slow-loris tricks, no socket lives longer than about 7 s, and connections are
+  capped at 64 at once overall and 4 at once per source IP. Extra ones are reset immediately.
+  The renderer never waits on the network: events cross a bounded queue, which drops them when
+  full, so the stream keeps its frame rate whatever the sockets do.
   An event keeps only a masked /16 (`185.220.*.*`), the port, the data size and a short hash.
   The full IP is used once, to derive a note, and is then dropped.
 - **`audio_engine.py`** is pure `numpy` synthesis, with no samples or loops:

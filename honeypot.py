@@ -39,6 +39,7 @@ READ_LIMIT = 4096      # bytes read per connection at most
 READ_TIMEOUT = 3.0     # seconds to wait for the client to say something
 WRITE_TIMEOUT = 2.0
 MAX_CONNECTIONS = 64   # concurrent connections; extra ones are closed at once
+MAX_PER_IP = 4         # concurrent connections from one address (slow-loris guard)
 PULSE_AFTER = (6.0, 9.0)   # seconds of silence (random in range) before an "echo"
 MEMORY = 8                 # an echo replays one of the last real events, softly
 
@@ -113,6 +114,8 @@ class Honeypot:
         self.error: Exception | None = None
         self._last = time.monotonic()
         self._active = 0
+        self._per_ip: dict[str, int] = {}   # in memory only, entries vanish at 0
+        self.rejected = 0                   # connections aborted by the limits
 
     def start(self) -> threading.Thread:
         th = threading.Thread(target=self._run, name="honeypot", daemon=True)
@@ -158,10 +161,12 @@ class Honeypot:
                 public = original_port(writer)
             except OSError:
                 public = CATCH_ALL_PORT
-        if self._active >= MAX_CONNECTIONS:
+        if self._active >= MAX_CONNECTIONS or self._per_ip.get(ip, 0) >= MAX_PER_IP:
+            self.rejected += 1
             writer.transport.abort()
             return
         self._active += 1
+        self._per_ip[ip] = self._per_ip.get(ip, 0) + 1
         data = b""
         try:
             banner = PORTS[public][2] if public in PORTS else None
@@ -176,6 +181,11 @@ class Honeypot:
             pass
         finally:
             self._active -= 1
+            left = self._per_ip.get(ip, 1) - 1
+            if left > 0:
+                self._per_ip[ip] = left
+            else:
+                self._per_ip.pop(ip, None)
             try:
                 writer.close()
                 await asyncio.wait_for(writer.wait_closed(), WRITE_TIMEOUT)
