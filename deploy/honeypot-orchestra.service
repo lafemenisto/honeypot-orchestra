@@ -1,0 +1,48 @@
+[Unit]
+Description=Honeypot Orchestra - generative audiovisual stream from honeypot events
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orchestra
+Group=orchestra
+WorkingDirectory=/opt/honeypot-orchestra
+EnvironmentFile=/opt/honeypot-orchestra/.env
+ExecStart=/opt/honeypot-orchestra/venv/bin/python -u /opt/honeypot-orchestra/streamer.py
+Restart=always
+RestartSec=10
+# exit 2 = stream key missing: do not loop, wait for the key
+RestartPreventExitStatus=2
+
+# keep the assistant (Hermes) first in line for CPU
+Nice=10
+CPUQuota=250%
+MemoryMax=1G
+TasksMax=128
+
+# sandbox: no privileges, no home directories, read-only system
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
