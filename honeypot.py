@@ -9,7 +9,10 @@ the data and a short hash.
 import asyncio
 import hashlib
 import ipaddress
+import json
+import os
 import queue
+import re
 import random
 import socket
 import struct
@@ -31,6 +34,11 @@ PORTS = {
 # Every other TCP port (except 22) is REDIRECTed by iptables to this one listener;
 # it reads the port the client was aiming at with SO_ORIGINAL_DST (no privileges).
 CATCH_ALL_PORT = 19999
+# Off by default: answering on every port makes the host stand out in Shodan/Censys.
+# Instead the firewall silently DROPs other ports and syn_sensor.py reports the SYNs.
+CATCH_ALL_ENABLED = os.environ.get("ORCHESTRA_CATCH_ALL", "0") == "1"
+SENSOR_ADDR = ("127.0.0.1", 19998)     # UDP from syn_sensor.py (localhost only)
+MASK_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\*\.\*$")
 SO_ORIGINAL_DST = 80
 HTTP_LIKE = {80, 81, 443, 3000, 5000, 8000, 8008, 8081, 8443, 8888, 9000}
 HTTP_REPLY = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -102,6 +110,25 @@ def original_port(writer: asyncio.StreamWriter) -> int:
     return struct.unpack_from("!H", raw, 2)[0]
 
 
+class _SensorProtocol(asyncio.DatagramProtocol):
+    """Events from syn_sensor.py: {"p": port, "m": "a.b.*.*", "s": seed}. Strictly validated."""
+
+    def __init__(self, hp: "Honeypot"):
+        self.hp = hp
+
+    def datagram_received(self, data: bytes, addr) -> None:
+        if addr[0] != "127.0.0.1" or len(data) > 256:
+            return
+        try:
+            msg = json.loads(data)
+            port, masked, seed = int(msg["p"]), str(msg["m"]), int(msg["s"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if 0 < port < 65536 and MASK_RE.match(masked) and 0 <= seed < 2 ** 64:
+            self.hp.sensor_events += 1
+            self.hp._emit(Event(t=time.time(), port=port, masked_ip=masked, seed=seed))
+
+
 class Honeypot:
     """Runs the asyncio listeners in a background thread and feeds `out` (a queue.Queue)."""
 
@@ -116,6 +143,7 @@ class Honeypot:
         self._active = 0
         self._per_ip: dict[str, int] = {}   # in memory only, entries vanish at 0
         self.rejected = 0                   # connections aborted by the limits
+        self.sensor_events = 0              # SYNs reported by syn_sensor.py
 
     def start(self) -> threading.Thread:
         th = threading.Thread(target=self._run, name="honeypot", daemon=True)
@@ -137,10 +165,13 @@ class Honeypot:
                 self.host, local, limit=READ_LIMIT, reuse_address=True,
             )
             servers.append(srv)
-        servers.append(await asyncio.start_server(
-            lambda r, w: self._handle(r, w, None),
-            self.host, CATCH_ALL_PORT, limit=READ_LIMIT, reuse_address=True,
-        ))
+        if CATCH_ALL_ENABLED:
+            servers.append(await asyncio.start_server(
+                lambda r, w: self._handle(r, w, None),
+                self.host, CATCH_ALL_PORT, limit=READ_LIMIT, reuse_address=True,
+            ))
+        loop = asyncio.get_running_loop()
+        await loop.create_datagram_endpoint(lambda: _SensorProtocol(self), local_addr=SENSOR_ADDR)
         self.ready.set()
         await self._pulse_loop()
 

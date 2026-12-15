@@ -1,0 +1,42 @@
+[Unit]
+Description=Honeypot Orchestra - silent SYN sensor (listens only, never replies)
+After=network-online.target honeypot-orchestra.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=orchestra
+Group=orchestra
+ExecStart=/usr/bin/python3 -u /opt/honeypot-orchestra/syn_sensor.py --bpf /opt/honeypot-orchestra/bpf.json
+Restart=always
+RestartSec=10
+
+# the only privilege it gets: reading raw packets
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+NoNewPrivileges=yes
+Nice=5
+CPUQuota=30%
+MemoryMax=128M
+TasksMax=8
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_PACKET AF_INET AF_NETLINK AF_UNIX
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

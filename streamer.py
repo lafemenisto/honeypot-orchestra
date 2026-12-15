@@ -199,7 +199,7 @@ def main() -> int:
             last_stat = now
             top = " ".join(f"{p}:{c}" for p, c in port_counts.most_common(8)) or "-"
             log(f"uptime {int(now - t0)}s, frames {frame}, signals {video.count}, lag {max(0.0, lag):.2f}s, "
-                f"rejected {hp.rejected if hp else 0}, last min ports {top}")
+                f"rejected {hp.rejected if hp else 0}, syn {hp.sensor_events if hp else 0}, last min ports {top}")
             port_counts.clear()
 
     for q in (aq, vq):
