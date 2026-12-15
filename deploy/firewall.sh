@@ -6,6 +6,11 @@
 # Port 22 and the existing rules are never touched. Every other incoming TCP port is
 # REDIRECTed to the catch-all listener (19999), which reads the original port.
 # The OCI Security List must allow those ports, otherwise nothing reaches the server.
+#
+# Auto-ban (kernel only, nothing is logged): a source holding more than CONN_LIMIT
+# connections to the honeypot at once is put on the xt_recent list "orch_ban" and all
+# its new packets to the honeypot ports are dropped for BAN_SECONDS. SSH is never affected.
+# Banned addresses live only in kernel memory: /proc/net/xt_recent/orch_ban (root).
 set -euo pipefail
 
 declare -A REDIRECT=([23]=10023 [3389]=13389 [3306]=13306)   # public -> local
@@ -14,6 +19,9 @@ CATCH_ALL=19999
 KEEP_PORTS="22,23,2222,3306,3389,8080"     # never sent to the catch-all (22 = SSH!)
 IFACE=$(ip -o route get 1.1.1.1 | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
 TAG="honeypot-orchestra"
+CONN_LIMIT=10        # honeypot itself serves 4 per IP; 10+ at once is abuse, not a scan
+BAN_SECONDS=3600
+PORT_LIST=$(IFS=,; echo "${LOCAL_PORTS[*]}")
 
 
 apply() {
@@ -39,8 +47,27 @@ apply() {
       fi
     fi
   done
+  autoban
   netfilter-persistent save >/dev/null
   echo "applied"
+}
+
+autoban() {
+  iptables -N ORCH_BAN 2>/dev/null || true
+  local setban=(-m recent --name orch_ban --set -m comment --comment "$TAG")
+  iptables -C ORCH_BAN "${setban[@]}" 2>/dev/null || iptables -A ORCH_BAN "${setban[@]}"
+  iptables -C ORCH_BAN -j DROP -m comment --comment "$TAG" 2>/dev/null \
+    || iptables -A ORCH_BAN -j DROP -m comment --comment "$TAG"
+  local banned=(-p tcp -m multiport --dports "$PORT_LIST" -m recent --name orch_ban --rcheck --seconds "$BAN_SECONDS" -j DROP)
+  local flood=(-p tcp --syn -m multiport --dports "$PORT_LIST" -m connlimit --connlimit-above "$CONN_LIMIT" --connlimit-mask 32 -j ORCH_BAN)
+  # both go in front of the honeypot ACCEPT rules: first "already banned?", then "flooding now?"
+  local pos
+  pos=$(iptables -S INPUT | grep -n -- "--comment $TAG" | head -1 | cut -d: -f1)
+  pos=$(( ${pos:-2} - 1 ))
+  iptables -C INPUT "${flood[@]}" -m comment --comment "$TAG" 2>/dev/null \
+    || iptables -I INPUT "$pos" "${flood[@]}" -m comment --comment "$TAG"
+  iptables -C INPUT "${banned[@]}" -m comment --comment "$TAG" 2>/dev/null \
+    || iptables -I INPUT "$pos" "${banned[@]}" -m comment --comment "$TAG"
 }
 
 remove() {
@@ -49,6 +76,7 @@ remove() {
       eval iptables -t "$table" "$rule"
     done
   done
+  iptables -X ORCH_BAN 2>/dev/null || true
   netfilter-persistent save >/dev/null
   echo "removed"
 }
@@ -56,6 +84,7 @@ remove() {
 status() {
   echo "-- filter INPUT"; iptables -L INPUT -n --line-numbers
   echo "-- nat PREROUTING"; iptables -t nat -L PREROUTING -n --line-numbers
+  echo "-- auto-banned right now: $(wc -l < /proc/net/xt_recent/orch_ban 2>/dev/null || echo 0)"
 }
 
 case "${1:-status}" in

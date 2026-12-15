@@ -24,6 +24,9 @@ bots ──TCP──▶ honeypot.py ──events──▶ audio_engine.py ──
   banner, reads at most 4 KB within 3 s and hangs up. Nothing it receives is executed or stored.
   To guard against slow-loris tricks, no socket lives longer than about 7 s, and connections are
   capped at 64 at once overall and 4 at once per source IP. Extra ones are reset immediately.
+  A source that holds more than 10 connections at once is auto-banned in the firewall for an
+  hour (iptables `connlimit` + `recent`, kernel memory only, nothing logged), so floods die
+  before they reach Python.
   The renderer never waits on the network: events cross a bounded queue, which drops them when
   full, so the stream keeps its frame rate whatever the sockets do.
   An event keeps only a masked /16 (`185.220.*.*`), the port, the data size and a short hash.
@@ -84,6 +87,9 @@ listening publicly, and keep SSH key-only.
    - It redirects every other TCP port except 22 to the catch-all.
    - It opens those ports in `INPUT` and saves the rules.
 
+   - It adds the auto-ban (`ORCH_BAN` chain, `orch_ban` list). SSH is never matched.
+
+   `deploy/firewall.sh status` shows the rules and how many sources are banned right now.
    `deploy/firewall.sh remove` undoes everything it added. Check the interface and the
    `KEEP_PORTS` list first. **Port 22 must stay excluded, or you will lock yourself out.**
    On cloud providers, also allow the ports in the provider's firewall (on Oracle Cloud, the
